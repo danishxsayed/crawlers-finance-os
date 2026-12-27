@@ -5,6 +5,17 @@ set -euo pipefail
 APP_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$APP_DIR"
 
+# Install exactly what package-lock.json lists. A lock file written on a Mac can
+# miss Linux-only optional packages, which makes `npm ci` refuse; then fall back
+# to `npm install` and put the lock file back so `git pull` stays clean.
+install_packages() {
+  if ! npm ci --no-audit --no-fund; then
+    echo "npm ci refused the lock file (made on another OS) — using npm install instead."
+    npm install --no-audit --no-fund
+    git checkout -- package-lock.json 2>/dev/null || true
+  fi
+}
+
 echo "▶ Backup before updating"
 "$APP_DIR/deploy/backup.sh"
 
@@ -12,7 +23,7 @@ echo "▶ Getting the latest code"
 git pull --ff-only
 
 echo "▶ Packages, database changes, build"
-npm ci
+install_packages
 set -a
 # shellcheck source=/dev/null
 . "$APP_DIR/.env"

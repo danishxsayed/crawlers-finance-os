@@ -17,6 +17,17 @@ DATA_DIR="/var/lib/crawlers-finance"          # uploaded bills + backups live he
 DB_NAME="crawlers_finance"
 DB_USER="cfo_app"
 
+# Install exactly what package-lock.json lists. A lock file written on a Mac can
+# miss Linux-only optional packages, which makes `npm ci` refuse; then fall back
+# to `npm install` and put the lock file back so `git pull` stays clean.
+install_packages() {
+  if ! npm ci --no-audit --no-fund; then
+    echo "npm ci refused the lock file (made on another OS) — using npm install instead."
+    npm install --no-audit --no-fund
+    git checkout -- package-lock.json 2>/dev/null || true
+  fi
+}
+
 say() { printf "\n\033[1;35m▶ %s\033[0m\n" "$*"; }
 [ "$(id -u)" = 0 ] || { echo "Run with sudo (or as root)."; exit 1; }
 
@@ -80,7 +91,7 @@ chmod 700 "$DATA_DIR"
 
 say "Installing packages and building (takes a few minutes)"
 cd "$APP_DIR"
-npm ci
+install_packages
 set -a
 # shellcheck source=/dev/null
 . "$ENV_FILE"
