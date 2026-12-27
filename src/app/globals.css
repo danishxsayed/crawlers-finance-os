@@ -1,0 +1,23 @@
+@import "tailwindcss";
+
+/* PRD §16: light background, navy/charcoal text, neutral borders,
+   green = positive, red = overdue/negative, amber = pending approval. */
+@theme {
+  --color-ink: #0f1b2d;
+  --color-ink-muted: #5b6472;
+  --color-line: #e4e7ec;
+  --color-surface: #ffffff;
+  --color-canvas: #f7f8fa;
+  /* Crawlers brand pink. Use brand-ink for small text/links (better contrast on white). */
+  --color-brand: #f5016c;
+  --color-brand-ink: #c70058;
+  --color-positive: #15803d;
+  --color-negative: #b91c1c;
+  --color-pending: #b45309;
+  --font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+
+body {
+  @apply bg-canvas text-ink antialiased;
+  font-feature-settings: "tnum"; /* aligned numbers in tables */
+}

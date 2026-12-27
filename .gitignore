@@ -1,0 +1,15 @@
+node_modules
+.next
+.env
+.env.local
+*.tsbuildinfo
+coverage
+storage
+e2e/output/
+.env.*
+!.env.example
+.DS_Store
+*.tgz
+.sync-*
+docs/.last-sync.sha
+next-env.d.ts

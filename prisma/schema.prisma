@@ -1,0 +1,1039 @@
+// =============================================================================
+// Crawlers Technologies Finance OS — database schema
+// =============================================================================
+//
+// Ground rules (PRD §12.2, plus the v1.1 decisions in docs/HOW_WE_COUNT_MONEY.md):
+//   * Every business table carries company_id. Every query is scoped by it.
+//   * Money is Decimal(18,2). Exchange rates / percentages are Decimal(18,6).
+//     Never Float.
+//   * Posted financial records (issued invoices, posted payments, posted
+//     transactions, revenue entries) are never edited or physically deleted.
+//     Corrections are made with reversals, credit notes or debit notes.
+//   * Account balances are NOT stored. They are calculated from transactions,
+//     so they can never drift.
+//   * "Earned revenue" lives in its own ledger (revenue_entries) so every rupee
+//     of earned revenue can be traced to a confirmed milestone or service month.
+// =============================================================================
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// -----------------------------------------------------------------------------
+// Enums
+// -----------------------------------------------------------------------------
+
+enum Role {
+  FOUNDER
+  FINANCE_MANAGER
+  ACCOUNTANT
+}
+
+enum MemberStatus {
+  INVITED
+  ACTIVE
+  DISABLED
+}
+
+enum PeriodStatus {
+  OPEN
+  CLOSED
+}
+
+enum ClientType {
+  INDIVIDUAL
+  BUSINESS
+  GOVERNMENT
+  INTERNATIONAL_BUSINESS
+}
+
+/// How GST applies to a client. Decides CGST+SGST vs IGST vs zero-rated.
+enum GstTreatment {
+  REGISTERED // has GSTIN, B2B
+  UNREGISTERED // B2C or no GSTIN
+  EXPORT_LUT // export of services under LUT: zero-rated, no GST charged
+  SEZ // SEZ unit
+}
+
+enum ProjectType {
+  WEBSITE_DEVELOPMENT
+  SOFTWARE_DEVELOPMENT
+  MOBILE_APP_DEVELOPMENT
+  SAAS_DEVELOPMENT
+  SEO
+  PERFORMANCE_MARKETING
+  MAINTENANCE
+  CONSULTING
+  OTHER
+}
+
+/// Decides how revenue is earned for the project (see HOW_WE_COUNT_MONEY.md).
+enum BillingType {
+  MILESTONE // fixed price: earned when a milestone is confirmed complete
+  MONTHLY // retainers (SEO, ads, maintenance): earned at end of each service month
+}
+
+enum ProjectStatus {
+  DRAFT
+  ACTIVE
+  ON_HOLD
+  COMPLETED
+  CANCELLED
+}
+
+enum VariationStatus {
+  DRAFT
+  PENDING_APPROVAL
+  APPROVED
+  REJECTED
+}
+
+enum MilestoneStatus {
+  PENDING // work not finished
+  COMPLETED // PM says work is done, waiting for confirmation
+  CONFIRMED // founder / finance manager confirmed -> revenue earned
+  CANCELLED
+}
+
+enum RevenueSource {
+  MILESTONE
+  SERVICE_MONTH
+  ADVANCE_RELEASE // advance (billing-only milestone) earned on final delivery
+  CANCELLATION // unearned advance kept as cancellation fee
+  ADJUSTMENT
+  REVERSAL
+}
+
+enum DocumentType {
+  TAX_INVOICE
+  PROFORMA_INVOICE
+  ADVANCE_INVOICE
+  FINAL_INVOICE
+  CREDIT_NOTE
+  DEBIT_NOTE
+}
+
+enum InvoiceStatus {
+  DRAFT
+  PENDING_APPROVAL
+  ISSUED
+  PARTIALLY_PAID
+  PAID
+  OVERDUE
+  CANCELLED
+}
+
+enum TaxType {
+  INTRA_STATE // CGST + SGST
+  INTER_STATE // IGST
+  ZERO_RATED // export under LUT / SEZ
+  NONE // proforma, or company not GST registered
+}
+
+enum PaymentMethod {
+  BANK_TRANSFER
+  UPI
+  CASH
+  CHEQUE
+  PAYMENT_GATEWAY
+  OTHER
+}
+
+enum PostingStatus {
+  POSTED
+  VOID
+}
+
+enum ExpenseApprovalStatus {
+  DRAFT
+  PENDING_APPROVAL
+  APPROVED
+  REJECTED
+}
+
+enum ExpensePaymentStatus {
+  UNPAID
+  PAID
+}
+
+enum AccountType {
+  CURRENT
+  SAVINGS
+  CASH
+  PAYMENT_GATEWAY
+  OTHER
+}
+
+enum AccountStatus {
+  ACTIVE
+  ARCHIVED
+}
+
+enum TransactionType {
+  CLIENT_PAYMENT
+  EXPENSE_PAYMENT
+  REFUND
+  FOUNDER_WITHDRAWAL
+  OWNER_CONTRIBUTION
+  LOAN_RECEIVED
+  LOAN_REPAYMENT
+  BANK_TRANSFER
+  OTHER_INCOME
+  OTHER_EXPENSE
+}
+
+enum Direction {
+  IN
+  OUT
+}
+
+enum ApprovalEntity {
+  INVOICE
+  EXPENSE
+  CREDIT_NOTE
+  DEBIT_NOTE
+  PROJECT
+  PROJECT_VARIATION
+  MILESTONE
+  TRANSACTION
+}
+
+enum ApprovalStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+// -----------------------------------------------------------------------------
+// Company, users, settings
+// -----------------------------------------------------------------------------
+
+model Company {
+  id                      String   @id @default(cuid())
+  name                    String
+  legalName               String   @map("legal_name")
+  registrationNumber      String?  @map("registration_number")
+  gstin                   String?
+  /// 2-digit GST state code of the registered office, e.g. "29" for Karnataka.
+  stateCode               String   @default("29") @map("state_code")
+  address                 String?
+  pan                     String?
+  email                   String?
+  phone                   String?
+  website                 String?
+  country                 String   @default("IN")
+  baseCurrency            String   @default("INR") @map("base_currency")
+  /// 4 = April (Indian financial year April–March)
+  financialYearStartMonth Int      @default(4) @map("financial_year_start_month")
+  createdAt               DateTime @default(now()) @map("created_at")
+  updatedAt               DateTime @updatedAt @map("updated_at")
+
+  settings           CompanySettings?
+  members            CompanyUser[]
+  clients            Client[]
+  projects           Project[]
+  invoices           Invoice[]
+  payments           Payment[]
+  expenses           Expense[]
+  vendors            Vendor[]
+  agents             Agent[]
+  projectCommissions ProjectCommission[]
+  financialAccounts  FinancialAccount[]
+  periods            FinancialPeriod[]
+
+  @@map("companies")
+}
+
+model CompanySettings {
+  id                           String  @id @default(cuid())
+  companyId                    String  @unique @map("company_id")
+  /// Expenses at or above this amount need Founder approval (PRD §9.4).
+  expenseApprovalThreshold     Decimal @default(10000) @map("expense_approval_threshold") @db.Decimal(18, 2)
+  defaultSacCode               String  @default("998314") @map("default_sac_code")
+  defaultGstRate               Decimal @default(18) @map("default_gst_rate") @db.Decimal(5, 2)
+  defaultPaymentTermsDays      Int     @default(15) @map("default_payment_terms_days")
+  lutNumber                    String? @map("lut_number")
+  bankDetails                  String? @map("bank_details")
+  /// UPI ID (VPA) for the "scan to pay" QR on invoices, e.g. name@axisbank.
+  upiId                        String? @map("upi_id")
+  invoiceTerms                 String? @map("invoice_terms")
+  /// Who signs invoices, e.g. "For Crawlers Technologies Pvt. Ltd. — Authorised Signatory"
+  signatoryName                String? @map("signatory_name")
+  /// PNG/JPEG of the authorised signature (or signature + stamp), printed on invoices and receipts.
+  signatureImage               Bytes?  @map("signature_image")
+  signatureMime                String? @map("signature_mime")
+  /// The image already shows "For <company>" and the designation, so the PDF doesn't repeat them.
+  signatureHasText             Boolean @default(true) @map("signature_has_text")
+  /// Advances are never refunded: earn an advance as soon as its invoice is fully paid
+  /// (otherwise it is held and earned with the final delivery).
+  nonRefundableAdvance         Boolean @default(true) @map("non_refundable_advance")
+  /// Founder-only items (salaries, withdrawals) hidden from accountants by default.
+  hideRestrictedFromAccountant Boolean @default(true) @map("hide_restricted_from_accountant")
+
+  company Company @relation(fields: [companyId], references: [id])
+
+  @@map("company_settings")
+}
+
+// -----------------------------------------------------------------------------
+// Authentication: email + password, then a 6-digit code from Google
+// Authenticator (TOTP, RFC 6238). Built in-house; see src/lib/auth/.
+// -----------------------------------------------------------------------------
+
+model User {
+  id                String    @id @default(cuid())
+  name              String
+  /// Always stored lower-case.
+  email             String    @unique
+  /// scrypt hash ("scrypt$N$r$p$salt$hash"). NULL until the invite is accepted.
+  passwordHash      String?   @map("password_hash")
+  passwordChangedAt DateTime? @map("password_changed_at")
+  /// AES-256-GCM encrypted base32 secret. Never stored in plain text.
+  totpSecretEnc     String?   @map("totp_secret_enc")
+  /// Secret shown as a QR code but not yet confirmed with a code.
+  totpPendingEnc    String?   @map("totp_pending_enc")
+  totpEnabledAt     DateTime? @map("totp_enabled_at")
+  /// Last accepted 30-second time step: the same code cannot be used twice.
+  totpLastStep      BigInt?   @map("totp_last_step")
+  failedLoginCount  Int       @default(0) @map("failed_login_count")
+  lockedUntil       DateTime? @map("locked_until")
+  lastLoginAt       DateTime? @map("last_login_at")
+  createdAt         DateTime  @default(now()) @map("created_at")
+  updatedAt         DateTime  @updatedAt @map("updated_at")
+
+  memberships   CompanyUser[]
+  sessions      Session[]
+  recoveryCodes RecoveryCode[]
+
+  @@map("users")
+}
+
+/// Browser session. The cookie holds a random token; only its SHA-256 hash is stored.
+model Session {
+  id         String    @id @default(cuid())
+  userId     String    @map("user_id")
+  tokenHash  String    @unique @map("token_hash")
+  createdAt  DateTime  @default(now()) @map("created_at")
+  lastSeenAt DateTime  @default(now()) @map("last_seen_at")
+  /// Absolute expiry (12 h). Idle timeout is checked against last_seen_at.
+  expiresAt  DateTime  @map("expires_at")
+  revokedAt  DateTime? @map("revoked_at")
+  ipAddress  String?   @map("ip_address")
+  userAgent  String?   @map("user_agent")
+
+  user User @relation(fields: [userId], references: [id])
+
+  @@index([userId])
+  @@map("sessions")
+}
+
+/// One-time backup codes for a lost phone. Stored hashed; shown once.
+model RecoveryCode {
+  id        String    @id @default(cuid())
+  userId    String    @map("user_id")
+  codeHash  String    @map("code_hash")
+  usedAt    DateTime? @map("used_at")
+  createdAt DateTime  @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id])
+
+  @@index([userId])
+  @@map("recovery_codes")
+}
+
+/// Invite or password-reset link. The founder shares the link; the person sets
+/// a password and scans the Authenticator QR code. Token stored hashed.
+model Invitation {
+  id          String    @id @default(cuid())
+  companyId   String    @map("company_id")
+  email       String
+  name        String
+  role        Role
+  /// INVITE = new member, RESET = existing member resets password + authenticator
+  purpose     String    @default("INVITE")
+  tokenHash   String    @unique @map("token_hash")
+  invitedById String    @map("invited_by_id")
+  expiresAt   DateTime  @map("expires_at")
+  acceptedAt  DateTime? @map("accepted_at")
+  revokedAt   DateTime? @map("revoked_at")
+  createdAt   DateTime  @default(now()) @map("created_at")
+
+  @@index([companyId])
+  @@map("invitations")
+}
+
+model CompanyUser {
+  id                String       @id @default(cuid())
+  companyId         String       @map("company_id")
+  userId            String       @map("user_id")
+  role              Role
+  status            MemberStatus @default(ACTIVE)
+  /// Explicit grant for an accountant to see restricted salary/withdrawal data.
+  canViewRestricted Boolean      @default(false) @map("can_view_restricted")
+  createdAt         DateTime     @default(now()) @map("created_at")
+
+  company Company @relation(fields: [companyId], references: [id])
+  user    User    @relation(fields: [userId], references: [id])
+
+  @@unique([companyId, userId])
+  @@map("company_users")
+}
+
+/// One row per calendar month. Closed months reject any new or changed
+/// financial record dated inside them (PRD §14.5).
+model FinancialPeriod {
+  id           String       @id @default(cuid())
+  companyId    String       @map("company_id")
+  /// First day of the month, e.g. 2026-11-01
+  month        DateTime     @db.Date
+  status       PeriodStatus @default(OPEN)
+  closedById   String?      @map("closed_by_id")
+  closedAt     DateTime?    @map("closed_at")
+  reopenedById String?      @map("reopened_by_id")
+  reopenedAt   DateTime?    @map("reopened_at")
+
+  company Company @relation(fields: [companyId], references: [id])
+
+  @@unique([companyId, month])
+  @@map("financial_periods")
+}
+
+// -----------------------------------------------------------------------------
+// Clients & projects
+// -----------------------------------------------------------------------------
+
+model Client {
+  id             String       @id @default(cuid())
+  companyId      String       @map("company_id")
+  clientName     String       @map("client_name")
+  companyName    String?      @map("company_name")
+  email          String?
+  phone          String?
+  gstin          String?
+  billingAddress String?      @map("billing_address")
+  country        String       @default("IN")
+  /// 2-digit GST state code; decides place of supply.
+  stateCode      String?      @map("state_code")
+  currency       String       @default("INR")
+  clientType     ClientType   @default(BUSINESS) @map("client_type")
+  gstTreatment   GstTreatment @default(REGISTERED) @map("gst_treatment")
+  notes          String?
+  isArchived     Boolean      @default(false) @map("is_archived")
+  createdAt      DateTime     @default(now()) @map("created_at")
+  updatedAt      DateTime     @updatedAt @map("updated_at")
+
+  company  Company   @relation(fields: [companyId], references: [id])
+  projects Project[]
+  invoices Invoice[]
+  payments Payment[]
+
+  @@index([companyId])
+  @@map("clients")
+}
+
+model Project {
+  id                      String        @id @default(cuid())
+  companyId               String        @map("company_id")
+  clientId                String        @map("client_id")
+  projectCode             String        @map("project_code")
+  projectName             String        @map("project_name")
+  projectType             ProjectType   @map("project_type")
+  billingType             BillingType   @default(MILESTONE) @map("billing_type")
+  description             String?
+  /// Original contract value. For MONTHLY projects: total for the agreed term.
+  contractValue           Decimal       @map("contract_value") @db.Decimal(18, 2)
+  /// Only for MONTHLY projects.
+  monthlyFee              Decimal?      @map("monthly_fee") @db.Decimal(18, 2)
+  currency                String        @default("INR")
+  startDate               DateTime      @map("start_date") @db.Date
+  expectedCompletionDate  DateTime?     @map("expected_completion_date") @db.Date
+  projectManagerId        String?       @map("project_manager_id")
+  status                  ProjectStatus @default(DRAFT)
+  /// Hidden from lists and pickers; history and reports are unchanged.
+  archivedAt              DateTime?     @map("archived_at")
+  archivedById            String?       @map("archived_by_id")
+  estimatedDevCost        Decimal?      @map("estimated_dev_cost") @db.Decimal(18, 2)
+  estimatedContractorCost Decimal?      @map("estimated_contractor_cost") @db.Decimal(18, 2)
+  estimatedOtherCost      Decimal?      @map("estimated_other_cost") @db.Decimal(18, 2)
+  internalNotes           String?       @map("internal_notes")
+  approvedById            String?       @map("approved_by_id")
+  approvedAt              DateTime?     @map("approved_at")
+  createdAt               DateTime      @default(now()) @map("created_at")
+  updatedAt               DateTime      @updatedAt @map("updated_at")
+
+  company            Company             @relation(fields: [companyId], references: [id])
+  client             Client              @relation(fields: [clientId], references: [id])
+  variations         ProjectVariation[]
+  milestones         ProjectMilestone[]
+  revenueEntries     RevenueEntry[]
+  invoices           Invoice[]
+  expenseAllocations ExpenseAllocation[]
+  commission         ProjectCommission?
+
+  @@unique([companyId, projectCode])
+  @@index([companyId, status])
+  @@map("projects")
+}
+
+/// Revised contract value = contract_value + SUM(variations WHERE status = APPROVED)
+model ProjectVariation {
+  id              String          @id @default(cuid())
+  companyId       String          @map("company_id")
+  projectId       String          @map("project_id")
+  variationNumber Int             @map("variation_number")
+  description     String
+  /// Can be negative (scope reduction).
+  amount          Decimal         @db.Decimal(18, 2)
+  status          VariationStatus @default(DRAFT)
+  approvedById    String?         @map("approved_by_id")
+  approvedAt      DateTime?       @map("approved_at")
+  createdAt       DateTime        @default(now()) @map("created_at")
+
+  project Project @relation(fields: [projectId], references: [id])
+
+  @@unique([projectId, variationNumber])
+  @@map("project_variations")
+}
+
+model ProjectMilestone {
+  id            String          @id @default(cuid())
+  companyId     String          @map("company_id")
+  projectId     String          @map("project_id")
+  sequence      Int
+  milestoneName String          @map("milestone_name")
+  description   String?
+  amount        Decimal         @db.Decimal(18, 2)
+  /// Set when the milestone was entered as a % of the contract (e.g. 30.00).
+  /// The amount is always stored too; the % is kept so the draft can be edited as %.
+  percentage    Decimal?        @db.Decimal(7, 4)
+  dueDate       DateTime?       @map("due_date") @db.Date
+  /// TRUE for "Advance": it is a billing step, not work. Its amount is
+  /// earned together with the final milestone (HOW_WE_COUNT_MONEY.md rule 2).
+  isBillingOnly Boolean         @default(false) @map("is_billing_only")
+  /// The milestone whose confirmation marks final delivery.
+  isFinal       Boolean         @default(false) @map("is_final")
+  status        MilestoneStatus @default(PENDING)
+  completedById String?         @map("completed_by_id")
+  completedAt   DateTime?       @map("completed_at")
+  confirmedById String?         @map("confirmed_by_id")
+  confirmedAt   DateTime?       @map("confirmed_at")
+  createdAt     DateTime        @default(now()) @map("created_at")
+  updatedAt     DateTime        @updatedAt @map("updated_at")
+
+  project        Project        @relation(fields: [projectId], references: [id])
+  invoiceItems   InvoiceItem[]
+  revenueEntries RevenueEntry[]
+
+  @@unique([projectId, sequence])
+  @@map("project_milestones")
+}
+
+/// The earned-revenue ledger. Append-only: corrections are REVERSAL rows.
+/// "Revenue Earned" on every dashboard/report = SUM(amount_base) here.
+model RevenueEntry {
+  id           String        @id @default(cuid())
+  companyId    String        @map("company_id")
+  projectId    String        @map("project_id")
+  milestoneId  String?       @map("milestone_id")
+  source       RevenueSource
+  /// Date the revenue was earned (milestone confirmation date or last day of service month).
+  earnedOn     DateTime      @map("earned_on") @db.Date
+  /// For SERVICE_MONTH entries: first day of the month served.
+  serviceMonth DateTime?     @map("service_month") @db.Date
+  amount       Decimal       @db.Decimal(18, 2)
+  currency     String        @default("INR")
+  exchangeRate Decimal       @default(1) @map("exchange_rate") @db.Decimal(18, 6)
+  amountBase   Decimal       @map("amount_base") @db.Decimal(18, 2)
+  note         String?
+  reversalOfId String?       @unique @map("reversal_of_id")
+  createdById  String        @map("created_by_id")
+  createdAt    DateTime      @default(now()) @map("created_at")
+
+  project   Project           @relation(fields: [projectId], references: [id])
+  milestone ProjectMilestone? @relation(fields: [milestoneId], references: [id])
+
+  @@unique([projectId, serviceMonth, source])
+  @@index([companyId, earnedOn])
+  @@map("revenue_entries")
+}
+
+// -----------------------------------------------------------------------------
+// Invoices, credit notes, debit notes
+// -----------------------------------------------------------------------------
+
+/// Credit and debit notes live in this table too (document_type), linked to the
+/// invoice they adjust via original_invoice_id. One numbering engine, one PDF
+/// engine, one receivables calculation.
+model Invoice {
+  id                String        @id @default(cuid())
+  companyId         String        @map("company_id")
+  clientId          String        @map("client_id")
+  projectId         String?       @map("project_id")
+  documentType      DocumentType  @map("document_type")
+  /// NULL while DRAFT. Assigned atomically on issue; never reused.
+  invoiceNumber     String?       @map("invoice_number")
+  series            String        @default("DEFAULT")
+  financialYear     String?       @map("financial_year")
+  originalInvoiceId String?       @map("original_invoice_id")
+  invoiceDate       DateTime      @map("invoice_date") @db.Date
+  dueDate           DateTime?     @map("due_date") @db.Date
+  currency          String        @default("INR")
+  exchangeRate      Decimal       @default(1) @map("exchange_rate") @db.Decimal(18, 6)
+  placeOfSupply     String?       @map("place_of_supply")
+  taxType           TaxType       @map("tax_type")
+  subtotal          Decimal       @db.Decimal(18, 2)
+  discountAmount    Decimal       @default(0) @map("discount_amount") @db.Decimal(18, 2)
+  taxableAmount     Decimal       @map("taxable_amount") @db.Decimal(18, 2)
+  cgstAmount        Decimal       @default(0) @map("cgst_amount") @db.Decimal(18, 2)
+  sgstAmount        Decimal       @default(0) @map("sgst_amount") @db.Decimal(18, 2)
+  igstAmount        Decimal       @default(0) @map("igst_amount") @db.Decimal(18, 2)
+  taxAmount         Decimal       @map("tax_amount") @db.Decimal(18, 2)
+  totalAmount       Decimal       @map("total_amount") @db.Decimal(18, 2)
+  totalAmountBase   Decimal       @map("total_amount_base") @db.Decimal(18, 2)
+  /// Cached settlement figures, maintained inside the same DB transaction as
+  /// allocations / credit notes. Recomputable from source rows at any time.
+  amountPaid        Decimal       @default(0) @map("amount_paid") @db.Decimal(18, 2)
+  amountCredited    Decimal       @default(0) @map("amount_credited") @db.Decimal(18, 2)
+  balanceDue        Decimal       @default(0) @map("balance_due") @db.Decimal(18, 2)
+  status            InvoiceStatus @default(DRAFT)
+  reason            String?
+  notes             String?
+  createdById       String        @map("created_by_id")
+  approvedById      String?       @map("approved_by_id")
+  approvedAt        DateTime?     @map("approved_at")
+  issuedAt          DateTime?     @map("issued_at")
+  cancelledAt       DateTime?     @map("cancelled_at")
+  createdAt         DateTime      @default(now()) @map("created_at")
+  updatedAt         DateTime      @updatedAt @map("updated_at")
+
+  company         Company             @relation(fields: [companyId], references: [id])
+  client          Client              @relation(fields: [clientId], references: [id])
+  project         Project?            @relation(fields: [projectId], references: [id])
+  originalInvoice Invoice?            @relation("Adjustments", fields: [originalInvoiceId], references: [id])
+  adjustments     Invoice[]           @relation("Adjustments")
+  items           InvoiceItem[]
+  allocations     PaymentAllocation[]
+
+  @@unique([companyId, invoiceNumber])
+  @@index([companyId, status])
+  @@index([companyId, clientId])
+  @@map("invoices")
+}
+
+model InvoiceItem {
+  id             String  @id @default(cuid())
+  companyId      String  @map("company_id")
+  invoiceId      String  @map("invoice_id")
+  milestoneId    String? @map("milestone_id")
+  sequence       Int
+  description    String
+  sacCode        String? @map("sac_code")
+  quantity       Decimal @db.Decimal(18, 3)
+  unitPrice      Decimal @map("unit_price") @db.Decimal(18, 2)
+  discountAmount Decimal @default(0) @map("discount_amount") @db.Decimal(18, 2)
+  taxableAmount  Decimal @map("taxable_amount") @db.Decimal(18, 2)
+  gstRate        Decimal @map("gst_rate") @db.Decimal(5, 2)
+  cgstAmount     Decimal @default(0) @map("cgst_amount") @db.Decimal(18, 2)
+  sgstAmount     Decimal @default(0) @map("sgst_amount") @db.Decimal(18, 2)
+  igstAmount     Decimal @default(0) @map("igst_amount") @db.Decimal(18, 2)
+  totalAmount    Decimal @map("total_amount") @db.Decimal(18, 2)
+
+  invoice   Invoice           @relation(fields: [invoiceId], references: [id])
+  milestone ProjectMilestone? @relation(fields: [milestoneId], references: [id])
+
+  @@map("invoice_items")
+}
+
+/// Incremented with SELECT ... FOR UPDATE inside the issue transaction.
+model InvoiceSequence {
+  id            String       @id @default(cuid())
+  companyId     String       @map("company_id")
+  documentType  DocumentType @map("document_type")
+  series        String       @default("DEFAULT")
+  financialYear String       @map("financial_year")
+  /// e.g. "CT/INV" -> CT/INV/2026-27/0001
+  prefix        String
+  nextNumber    Int          @default(1) @map("next_number")
+  createdAt     DateTime     @default(now()) @map("created_at")
+  updatedAt     DateTime     @updatedAt @map("updated_at")
+
+  @@unique([companyId, documentType, series, financialYear])
+  @@map("invoice_sequences")
+}
+
+/// Numbering for documents that are not invoices: receipts (CT/RCPT/2026-27/0001),
+/// expenses (CT/EXP/...). Same atomic UPDATE ... RETURNING as invoice_sequences.
+model DocumentSequence {
+  id            String   @id @default(cuid())
+  companyId     String   @map("company_id")
+  /// "RECEIPT" | "EXPENSE"
+  key           String
+  financialYear String   @map("financial_year")
+  prefix        String
+  nextNumber    Int      @default(1) @map("next_number")
+  updatedAt     DateTime @updatedAt @map("updated_at")
+
+  @@unique([companyId, key, financialYear])
+  @@map("document_sequences")
+}
+
+// -----------------------------------------------------------------------------
+// Payments
+// -----------------------------------------------------------------------------
+
+/// gross_amount = amount_received + tds_amount. The gross amount is what gets
+/// allocated to invoices; amount_received is what hit the bank.
+model Payment {
+  id                 String        @id @default(cuid())
+  companyId          String        @map("company_id")
+  clientId           String        @map("client_id")
+  projectId          String?       @map("project_id")
+  receiptNumber      String        @map("receipt_number")
+  paymentDate        DateTime      @map("payment_date") @db.Date
+  amountReceived     Decimal       @map("amount_received") @db.Decimal(18, 2)
+  tdsAmount          Decimal       @default(0) @map("tds_amount") @db.Decimal(18, 2)
+  grossAmount        Decimal       @map("gross_amount") @db.Decimal(18, 2)
+  currency           String        @default("INR")
+  exchangeRate       Decimal       @default(1) @map("exchange_rate") @db.Decimal(18, 6)
+  amountReceivedBase Decimal       @map("amount_received_base") @db.Decimal(18, 2)
+  paymentMethod      PaymentMethod @map("payment_method")
+  transactionRef     String?       @map("transaction_reference")
+  financialAccountId String        @map("financial_account_id")
+  /// Cached: gross_amount - SUM(allocations). Customer credit if > 0.
+  unallocatedAmount  Decimal       @map("unallocated_amount") @db.Decimal(18, 2)
+  status             PostingStatus @default(POSTED)
+  notes              String?
+  createdById        String        @map("created_by_id")
+  voidedById         String?       @map("voided_by_id")
+  voidedAt           DateTime?     @map("voided_at")
+  voidReason         String?       @map("void_reason")
+  createdAt          DateTime      @default(now()) @map("created_at")
+
+  company          Company             @relation(fields: [companyId], references: [id])
+  client           Client              @relation(fields: [clientId], references: [id])
+  financialAccount FinancialAccount    @relation(fields: [financialAccountId], references: [id])
+  allocations      PaymentAllocation[]
+  transactions     Transaction[]
+
+  @@unique([companyId, receiptNumber])
+  /// Duplicate guard: same bank account + same UTR/reference cannot be posted twice.
+  @@unique([companyId, financialAccountId, transactionRef])
+  @@index([companyId, paymentDate])
+  @@map("payments")
+}
+
+model PaymentAllocation {
+  id              String   @id @default(cuid())
+  companyId       String   @map("company_id")
+  paymentId       String   @map("payment_id")
+  invoiceId       String   @map("invoice_id")
+  allocatedAmount Decimal  @map("allocated_amount") @db.Decimal(18, 2)
+  createdById     String   @map("created_by_id")
+  createdAt       DateTime @default(now()) @map("created_at")
+
+  payment Payment @relation(fields: [paymentId], references: [id])
+  invoice Invoice @relation(fields: [invoiceId], references: [id])
+
+  @@index([invoiceId])
+  @@map("payment_allocations")
+}
+
+// -----------------------------------------------------------------------------
+// Expenses
+// -----------------------------------------------------------------------------
+
+model Vendor {
+  id         String   @id @default(cuid())
+  companyId  String   @map("company_id")
+  name       String
+  gstin      String?
+  email      String?
+  phone      String?
+  isArchived Boolean  @default(false) @map("is_archived")
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  company  Company   @relation(fields: [companyId], references: [id])
+  expenses Expense[]
+
+  @@index([companyId])
+  @@map("vendors")
+}
+
+model ExpenseCategory {
+  id           String  @id @default(cuid())
+  companyId    String  @map("company_id")
+  name         String
+  /// Salaries etc. Hidden from accountants unless granted.
+  isRestricted Boolean @default(false) @map("is_restricted")
+  isActive     Boolean @default(true) @map("is_active")
+
+  expenses Expense[]
+
+  @@unique([companyId, name])
+  @@map("expense_categories")
+}
+
+model Expense {
+  id                 String                @id @default(cuid())
+  companyId          String                @map("company_id")
+  /// Given when the expense is submitted for approval: CT/EXP/2026-27/0001
+  expenseNumber      String?               @map("expense_number")
+  categoryId         String                @map("category_id")
+  vendorId           String?               @map("vendor_id")
+  description        String
+  expenseDate        DateTime              @map("expense_date") @db.Date
+  amount             Decimal               @db.Decimal(18, 2)
+  taxAmount          Decimal               @default(0) @map("tax_amount") @db.Decimal(18, 2)
+  currency           String                @default("INR")
+  exchangeRate       Decimal               @default(1) @map("exchange_rate") @db.Decimal(18, 6)
+  amountBase         Decimal               @map("amount_base") @db.Decimal(18, 2)
+  billNumber         String?               @map("bill_number")
+  paymentMethod      PaymentMethod?        @map("payment_method")
+  financialAccountId String?               @map("financial_account_id")
+  approvalStatus     ExpenseApprovalStatus @default(DRAFT) @map("approval_status")
+  paymentStatus      ExpensePaymentStatus  @default(UNPAID) @map("payment_status")
+  paidOn             DateTime?             @map("paid_on") @db.Date
+  notes              String?
+  createdById        String                @map("created_by_id")
+  approvedById       String?               @map("approved_by_id")
+  approvedAt         DateTime?             @map("approved_at")
+  createdAt          DateTime              @default(now()) @map("created_at")
+  updatedAt          DateTime              @updatedAt @map("updated_at")
+
+  company      Company             @relation(fields: [companyId], references: [id])
+  /// Set when this expense is a payout of a middleman's commission.
+  commissionId String?             @map("commission_id")
+  category     ExpenseCategory     @relation(fields: [categoryId], references: [id])
+  vendor       Vendor?             @relation(fields: [vendorId], references: [id])
+  commission   ProjectCommission?  @relation(fields: [commissionId], references: [id])
+  allocations  ExpenseAllocation[]
+  transactions Transaction[]
+
+  @@unique([companyId, expenseNumber])
+  @@index([companyId, expenseDate])
+  @@index([commissionId])
+  @@map("expenses")
+}
+
+/// project_id NULL = company overhead. Rows always sum to the expense amount.
+model ExpenseAllocation {
+  id                   String   @id @default(cuid())
+  companyId            String   @map("company_id")
+  expenseId            String   @map("expense_id")
+  projectId            String?  @map("project_id")
+  allocationPercentage Decimal? @map("allocation_percentage") @db.Decimal(9, 6)
+  allocationAmount     Decimal  @map("allocation_amount") @db.Decimal(18, 2)
+
+  expense Expense  @relation(fields: [expenseId], references: [id])
+  project Project? @relation(fields: [projectId], references: [id])
+
+  @@index([projectId])
+  @@map("expense_allocations")
+}
+
+// -----------------------------------------------------------------------------
+// Accounts & transactions
+// -----------------------------------------------------------------------------
+
+/// Balance is always calculated: opening_balance + SUM(IN) - SUM(OUT).
+model FinancialAccount {
+  id             String        @id @default(cuid())
+  companyId      String        @map("company_id")
+  accountName    String        @map("account_name")
+  accountType    AccountType   @map("account_type")
+  currency       String        @default("INR")
+  openingBalance Decimal       @default(0) @map("opening_balance") @db.Decimal(18, 2)
+  openingDate    DateTime      @map("opening_date") @db.Date
+  status         AccountStatus @default(ACTIVE)
+  /// Bank name, last 4 digits etc. Never full account numbers.
+  notes          String?
+  createdAt      DateTime      @default(now()) @map("created_at")
+
+  company      Company       @relation(fields: [companyId], references: [id])
+  payments     Payment[]
+  transactions Transaction[]
+
+  @@unique([companyId, accountName])
+  @@map("financial_accounts")
+}
+
+/// Every movement of money. Immutable once posted; corrections are reversal rows.
+/// A bank transfer is two rows (OUT + IN) sharing transfer_group_id and is
+/// excluded from revenue and expense totals.
+model Transaction {
+  id                 String          @id @default(cuid())
+  companyId          String          @map("company_id")
+  financialAccountId String          @map("financial_account_id")
+  transactionType    TransactionType @map("transaction_type")
+  direction          Direction
+  transactionDate    DateTime        @map("transaction_date") @db.Date
+  amount             Decimal         @db.Decimal(18, 2)
+  currency           String          @default("INR")
+  exchangeRate       Decimal         @default(1) @map("exchange_rate") @db.Decimal(18, 6)
+  amountBase         Decimal         @map("amount_base") @db.Decimal(18, 2)
+  reference          String?
+  description        String
+  paymentId          String?         @map("payment_id")
+  expenseId          String?         @map("expense_id")
+  clientId           String?         @map("client_id")
+  projectId          String?         @map("project_id")
+  transferGroupId    String?         @map("transfer_group_id")
+  /// Lender, founder, client being refunded, other party.
+  counterparty       String?
+  /// Founder withdrawals etc. hidden from accountants unless granted.
+  isRestricted       Boolean         @default(false) @map("is_restricted")
+  status             PostingStatus   @default(POSTED)
+  reversalOfId       String?         @unique @map("reversal_of_id")
+  createdById        String          @map("created_by_id")
+  createdAt          DateTime        @default(now()) @map("created_at")
+
+  financialAccount FinancialAccount @relation(fields: [financialAccountId], references: [id])
+  payment          Payment?         @relation(fields: [paymentId], references: [id])
+  expense          Expense?         @relation(fields: [expenseId], references: [id])
+
+  @@index([companyId, transactionDate])
+  @@index([financialAccountId])
+  @@map("transactions")
+}
+
+// -----------------------------------------------------------------------------
+// Supporting: documents, approvals, audit, notifications
+// -----------------------------------------------------------------------------
+
+/// Files live in private object storage; file_key is never a public URL.
+/// Access is via short-lived signed URLs only.
+model Document {
+  id                String   @id @default(cuid())
+  companyId         String   @map("company_id")
+  relatedEntityType String   @map("related_entity_type")
+  relatedEntityId   String   @map("related_entity_id")
+  fileName          String   @map("file_name")
+  fileKey           String   @map("file_key")
+  mimeType          String   @map("mime_type")
+  sizeBytes         Int      @map("size_bytes")
+  uploadedById      String   @map("uploaded_by_id")
+  createdAt         DateTime @default(now()) @map("created_at")
+
+  @@index([companyId, relatedEntityType, relatedEntityId])
+  @@map("documents")
+}
+
+model Approval {
+  id            String         @id @default(cuid())
+  companyId     String         @map("company_id")
+  entityType    ApprovalEntity @map("entity_type")
+  entityId      String         @map("entity_id")
+  requestedById String         @map("requested_by_id")
+  /// Minimum role able to approve (decided by thresholds at request time).
+  requiredRole  Role           @map("required_role")
+  approverId    String?        @map("approver_id")
+  status        ApprovalStatus @default(PENDING)
+  comments      String?
+  decidedAt     DateTime?      @map("decided_at")
+  createdAt     DateTime       @default(now()) @map("created_at")
+
+  @@index([companyId, status])
+  @@index([entityType, entityId])
+  @@map("approvals")
+}
+
+/// Append-only. The app never updates or deletes rows here
+/// (enforce at DB level too: REVOKE UPDATE, DELETE on audit_logs).
+model AuditLog {
+  id         String   @id @default(cuid())
+  companyId  String   @map("company_id")
+  userId     String   @map("user_id")
+  action     String
+  entityType String   @map("entity_type")
+  entityId   String   @map("entity_id")
+  oldValues  Json?    @map("old_values")
+  newValues  Json?    @map("new_values")
+  ipAddress  String?  @map("ip_address")
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  @@index([companyId, entityType, entityId])
+  @@index([companyId, createdAt])
+  @@map("audit_logs")
+}
+
+model Notification {
+  id         String    @id @default(cuid())
+  companyId  String    @map("company_id")
+  userId     String    @map("user_id")
+  type       String
+  title      String
+  body       String?
+  entityType String?   @map("entity_type")
+  entityId   String?   @map("entity_id")
+  readAt     DateTime? @map("read_at")
+  createdAt  DateTime  @default(now()) @map("created_at")
+
+  @@index([userId, readAt])
+  @@map("notifications")
+}
+
+// -----------------------------------------------------------------------------
+// Middlemen / agents who bring projects for a commission. The client price
+// already includes the commission; the agent is paid out of client payments.
+// Never shown to clients. See src/lib/financial/commission.ts.
+// -----------------------------------------------------------------------------
+
+enum CommissionMode {
+  PERCENT
+  AMOUNT
+}
+
+enum CommissionPayoutRule {
+  PROPORTIONAL
+  STEPS
+  ON_FULL_PAYMENT
+}
+
+model Agent {
+  id        String   @id @default(cuid())
+  companyId String   @map("company_id")
+  name      String
+  phone     String?
+  email     String?
+  pan       String?
+  notes     String?
+  isActive  Boolean  @default(true) @map("is_active")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  company     Company             @relation(fields: [companyId], references: [id])
+  commissions ProjectCommission[]
+
+  @@unique([companyId, name])
+  @@map("agents")
+}
+
+model ProjectCommission {
+  id          String               @id @default(cuid())
+  companyId   String               @map("company_id")
+  projectId   String               @unique @map("project_id")
+  agentId     String               @map("agent_id")
+  mode        CommissionMode
+  /// PERCENT: % added on top of our price (30 = 30%). AMOUNT: fixed rupees.
+  value       Decimal              @db.Decimal(18, 4)
+  payoutRule  CommissionPayoutRule @default(PROPORTIONAL) @map("payout_rule")
+  /// STEPS only: [{ "atPercent": "30", "payPercent": "50" }, …, { "atPercent": "100", "payPercent": "100" }]
+  payoutSteps Json?                @map("payout_steps")
+  notes       String?
+  createdById String               @map("created_by_id")
+  createdAt   DateTime             @default(now()) @map("created_at")
+  updatedAt   DateTime             @updatedAt @map("updated_at")
+
+  company Company   @relation(fields: [companyId], references: [id])
+  project Project   @relation(fields: [projectId], references: [id])
+  agent   Agent     @relation(fields: [agentId], references: [id])
+  payouts Expense[]
+
+  @@index([companyId, agentId])
+  @@map("project_commissions")
+}
