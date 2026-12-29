@@ -83,7 +83,7 @@ export function InvoiceForm({ data, initial, initialLines }: { data: InvoiceForm
 
   const today = new Date(Date.now() + 5.5 * 3_600_000).toISOString().slice(0, 10);
   const due = new Date(Date.parse((v.invoiceDate ?? today) + "T00:00:00Z") + data.company.paymentTermsDays * 86_400_000).toISOString().slice(0, 10);
-  const TAX_LABEL = { INTRA_STATE: "CGST + SGST (same state)", INTER_STATE: "IGST (other state)", ZERO_RATED: "No GST — export under LUT / SEZ", NONE: "No GST (proforma / not registered)" } as const;
+  const TAX_LABEL = { INTRA_STATE: "CGST + SGST (same state)", INTER_STATE: "IGST (other state)", ZERO_RATED: "No GST — export under LUT / SEZ", NONE: "No GST (proforma)" } as const;
 
   return (
     <form action={action} className="max-w-5xl space-y-6">
@@ -115,7 +115,9 @@ export function InvoiceForm({ data, initial, initialLines }: { data: InvoiceForm
           />
         ) : (
           <div className="self-end rounded-md bg-canvas px-3 py-2 text-xs text-ink-muted">
-            GST: <strong className="text-ink">{taxType ? TAX_LABEL[taxType] : client ? "Client state missing — edit the client" : "pick a client"}</strong>
+            GST: <strong className="text-ink">{taxType === "NONE" && !data.company.gstRegistered && docType !== "PROFORMA_INVOICE" ? (
+              <>No GST — your company GSTIN isn&apos;t set. <a href="/settings" className="text-brand underline">Add it in Settings</a></>
+            ) : taxType ? TAX_LABEL[taxType] : client ? "Client state missing — edit the client" : "pick a client"}</strong>
           </div>
         )}
       </fieldset>

@@ -60,6 +60,12 @@ describe("Invoice form", () => {
     expect(text()).toMatch(/Taxable value₹9,000\.00/);
     expect(JSON.parse(hidden("linesJson"))[0]).toMatchObject({ description: "Website", unitPrice: "10,000", discountAmount: "1,000", gstRate: "18", sacCode: "998314" });
   });
+  it("company without a GSTIN: no GST, and it says how to fix it", async () => {
+    render(<InvoiceForm data={{ ...data, company: { ...data.company, gstRegistered: false } }} />);
+    await pickClient("ka");
+    expect(text()).toMatch(/your company GSTIN isn.t set/);
+    expect(screen.getByRole("link", { name: "Add it in Settings" }).getAttribute("href")).toBe("/settings");
+  });
   it("other state → IGST; export → no GST", async () => {
     render(<InvoiceForm data={data} />);
     await pickClient("mh");
