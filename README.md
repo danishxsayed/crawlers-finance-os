@@ -16,7 +16,7 @@ Internal finance & project management system: clients → projects → invoices 
 | 3 — Invoices & Payments | GST invoices with approval and atomic numbering, advance/final/proforma, credit & debit notes, branded PDF invoices and receipts, email text, payments with TDS, matching to invoices, customer credit, void, receivables aging, approvals inbox, company settings, global search | ✅ Done |
 | 4 — Expenses & Transactions | Expenses with GST, bills/receipts upload, overhead / one project / split costs, approval by amount (≥ threshold → founder), mark paid, bank & cash accounts with live balances, money in/out, transfers, refunds from client credit, reversals, salaries & founder withdrawals hidden from accountants | ✅ Done |
 | 5 — Dashboard & Reports | Period filter, 8 KPIs incl. estimated vs actual project profit, 4 charts (earned vs received, cash flow, project profitability, expenses by category), recent money movements, 6 reports (monthly, revenue, project profitability with overhead share, receivables aging, expenses, cash flow), CSV / Excel / PDF export, month-end close & reopen | ✅ Done |
-| 6 — Testing & Deployment | 214 automated tests + 21-step browser test (engine, database, screens, full lifecycle, real Chrome) — see `docs/TESTING.md`. Hosting kit for the Hostinger VPS ready — see `docs/DEPLOY.md`; CA sign-off next | 🟡 Ready to deploy |
+| 6 — Testing & Deployment | 219 automated tests + 22-step browser test (engine, database, screens, full lifecycle, real Chrome) — see `docs/TESTING.md`. Hosting kit for the Hostinger VPS ready — see `docs/DEPLOY.md`; CA sign-off next | 🟡 Ready to deploy |
 
 ---
 

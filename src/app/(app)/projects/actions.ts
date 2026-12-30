@@ -12,6 +12,15 @@ import { confirmMilestone, markMilestoneComplete } from "@/modules/projects/mile
 import { earnHeldPaidAdvances } from "@/modules/projects/advance.service";
 import { archiveProject } from "@/modules/projects/project.service";
 import { parseCommissionInput, requestPayout, saveAgent, setProjectCommission } from "@/modules/commissions/commission.service";
+import { checkUpload, removeDocument, uploadDocument } from "@/modules/documents/document.service";
+
+/** Files picked on the project form, by what they are. Empty file inputs are skipped. */
+const FORM_FILES = [["quotationFile", "QUOTATION"], ["agreementFile", "AGREEMENT"], ["ndaFile", "NDA"], ["otherFiles", "OTHER"]] as const;
+function filesFrom(form: FormData) {
+  return FORM_FILES.flatMap(([field, category]) =>
+    form.getAll(field).filter((f): f is File => f instanceof File && f.size > 0).map((file) => ({ file, category })),
+  );
+}
 
 const refresh = (id: string) => {
   revalidatePath(`/projects/${id}`);
@@ -32,8 +41,11 @@ export async function saveProjectAction(_: ActionState, form: FormData): Promise
   let id: string;
   try {
     const commission = parseCommissionInput(values); // validate before saving anything
+    const files = filesFrom(form);
+    for (const f of files) await checkUpload("Project", f.file); // a bad file stops here, before the project is made
     id = values.id ? (await updateDraftProject(actor, values.id, input)).id : (await createProject(actor, input)).id;
     await setProjectCommission(actor, id, commission);
+    for (const f of files) await uploadDocument(actor, "Project", id, f.file, undefined, { category: f.category });
   } catch (e) {
     return toActionState(e, values);
   }
@@ -136,4 +148,31 @@ export async function agentCommand(_: ActionState, form: FormData): Promise<Acti
   }
   revalidatePath("/agents");
   return { ok: true, message: v.agentId ? "Agent updated" : "Agent added" };
+}
+
+export async function uploadProjectDocumentsAction(_: ActionState, form: FormData): Promise<ActionState> {
+  const actor = await requireActor("project.manage");
+  const projectId = String(form.get("projectId") ?? "");
+  const category = String(form.get("category") ?? "OTHER");
+  const files = form.getAll("files").filter((f): f is File => f instanceof File && f.size > 0);
+  if (files.length === 0) return { error: "Choose a file to upload" };
+  try {
+    for (const f of files) await checkUpload("Project", f); // all or nothing
+    for (const f of files) await uploadDocument(actor, "Project", projectId, f, undefined, { category });
+  } catch (e) {
+    return toActionState(e, {});
+  }
+  refresh(projectId);
+  return { ok: true, message: files.length === 1 ? "File uploaded" : `${files.length} files uploaded` };
+}
+
+export async function removeProjectDocumentAction(_: ActionState, form: FormData): Promise<ActionState> {
+  const actor = await requireActor("project.manage");
+  try {
+    const doc = await removeDocument(actor, String(form.get("documentId") ?? ""));
+    refresh(doc.relatedEntityId);
+    return { ok: true, message: `${doc.fileName} removed` };
+  } catch (e) {
+    return toActionState(e, {});
+  }
 }

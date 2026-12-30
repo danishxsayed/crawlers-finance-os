@@ -11,6 +11,7 @@ import { percentOf, resolveMilestoneAmounts } from "@/lib/financial/milestones";
 import { FormMessage, SelectField, Submit, TextArea, TextField } from "@/components/ui/form";
 import { buttonClass } from "@/components/ui";
 import { cn } from "@/lib/utils/cn";
+import { PROJECT_FILE_ACCEPT } from "@/components/projects/ProjectDocuments";
 import { CommissionFields, NO_COMMISSION, type CommissionInitial } from "./CommissionFields";
 
 export type MilestoneUnit = "AMOUNT" | "PERCENT";
@@ -271,6 +272,25 @@ export function ProjectForm(props: {
           <TextField label="Development" name="estimatedDevCost" money defaultValue={v.estimatedDevCost} error={f.estimatedDevCost} />
           <TextField label="Contractors" name="estimatedContractorCost" money defaultValue={v.estimatedContractorCost} error={f.estimatedContractorCost} />
           <TextField label="Other" name="estimatedOtherCost" money defaultValue={v.estimatedOtherCost} error={f.estimatedOtherCost} />
+        </div>
+      </fieldset>
+
+      <fieldset className="rounded-lg border border-line p-4">
+        <legend className="px-1 text-sm font-medium">Documents (optional)</legend>
+        <p className="mb-3 text-xs text-ink-muted">
+          {v.id ? "Files you pick here are added to the ones already on the project." : "Attach them now, or add them later on the project page."} PDF, Word, Excel or photos · up to 15 MB each.
+          {state?.error && " If saving failed, pick the files again."}
+        </p>
+        <div className="grid gap-4 sm:grid-cols-2">
+          {([["quotationFile", "Quotation"], ["agreementFile", "Agreement"], ["ndaFile", "NDA"], ["otherFiles", "Other files"]] as const).map(([name, label]) => (
+            <label key={name} className="block text-sm">
+              <span className="mb-1 block font-medium">{label}</span>
+              <input
+                type="file" name={name} accept={PROJECT_FILE_ACCEPT} multiple={name === "otherFiles"}
+                className="block w-full rounded-md border border-line bg-surface text-xs file:mr-2 file:border-0 file:bg-canvas file:px-3 file:py-2 file:text-sm"
+              />
+            </label>
+          ))}
         </div>
       </fieldset>
 

@@ -12,8 +12,9 @@ const nextConfig: NextConfig = {
   poweredByHeader: false,
   // pdfkit reads its font metrics from disk at runtime; keep it out of the bundle.
   serverExternalPackages: ["pdfkit"],
-  // Bill / receipt uploads go through server actions (10 MB limit enforced in the document service).
-  experimental: { serverActions: { bodySizeLimit: "11mb" } },
+  // Uploads go through server actions: up to 15 MB per file (checked in the document
+  // service), and a new project can carry a quotation, agreement and NDA at once.
+  experimental: { serverActions: { bodySizeLimit: "50mb" } },
   // Ship the PDF fonts and logo with the server build.
   outputFileTracingIncludes: { "/api/**": ["./assets/**"] },
   async headers() {

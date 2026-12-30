@@ -1,6 +1,6 @@
 # Testing — Crawlers Finance OS
 
-**214 automated tests in 23 files + 21 browser end-to-end steps. All passing (27 Dec 2026).**
+**219 automated tests in 24 files + 22 browser end-to-end steps. All passing (27 Dec 2026).**
 Coverage of `src/lib`, `src/modules` and `src/components`: **89% of lines** and **84% of statements**. The money engine (`lib/financial`) and permissions are at 100%.
 
 ## Running the tests
@@ -84,6 +84,7 @@ The run also fails if the server logs an error or the browser shows a page error
 | **Expenses** | draft → submit → approve, founder approval at/above threshold, project / overhead / split costs, bills attached; expense form threshold message & cost choice | `expenses.integration`, `features.integration`, `forms` |
 | **Accounts & transactions** | no full account numbers in notes, unique names, can't archive with a balance, transfers keep the total, reversals (founder only, once), founder withdrawals restricted, refunds need a client, nothing before the opening date | `features.integration` |
 | **Bills & attachments** | PDF/PNG/JPG checked by content (not file name), empty file refused, other companies can't read or attach | `features.integration` |
+| **Project documents** | quotation / agreement / NDA / PO / other labels, Word & Excel accepted for projects only, renamed programs refused, 15 MB limit, accountants view-only, other companies blocked, remove hides but keeps audit trail; in the browser: attach on the New project form, upload more on the project page, PDF opens / Word downloads, signed-out visitors refused | `project-documents.integration`, `e2e/run.ts` |
 | **Settings** | company details, UPI ID format, advance policy toggle, signature PNG/JPG under 1 MB + remove, accountants can't change | `features.integration`, `commission.integration` |
 | **Dashboard & reports** | KPIs, cash flow, every report (monthly, revenue, profitability, receivables, expenses, cash flow) builds with matching columns, accountants see only theirs, CSV/Excel/PDF export, period filter (presets + custom range) | `reports.integration`, `features.integration`, `components` |
 | **Month-end close** | checklist blocks on drafts, close/reopen, closed months refuse changes, month list | `reports.integration`, `features.integration` |

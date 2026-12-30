@@ -916,8 +916,13 @@ model Document {
   fileKey           String   @map("file_key")
   mimeType          String   @map("mime_type")
   sizeBytes         Int      @map("size_bytes")
+  /// What it is, for project files: QUOTATION | AGREEMENT | NDA | PURCHASE_ORDER | OTHER
+  category          String?
   uploadedById      String   @map("uploaded_by_id")
   createdAt         DateTime @default(now()) @map("created_at")
+  /// Removed from view (the file is kept on disk for the audit trail).
+  deletedAt         DateTime? @map("deleted_at")
+  deletedById       String?   @map("deleted_by_id")
 
   @@index([companyId, relatedEntityType, relatedEntityId])
   @@map("documents")

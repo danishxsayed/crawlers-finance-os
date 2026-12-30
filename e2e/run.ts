@@ -87,6 +87,13 @@ async function confirm(page: Page, label: string, confirmLabel: string) {
   await page.getByRole("button", { name: confirmLabel, exact: true }).click();
 }
 const idFromUrl = (page: Page) => page.url().split("?")[0].split("/").pop()!;
+/** A small real file to upload: PDF, or a zip-format .docx. */
+function sampleFile(name: string) {
+  const buffer = name.endsWith(".docx")
+    ? Buffer.concat([Buffer.from([0x50, 0x4b, 0x03, 0x04]), Buffer.from("word/document.xml sample")])
+    : Buffer.from(`%PDF-1.4\n% ${name}\n%%EOF`);
+  return { name, mimeType: name.endsWith(".docx") ? "application/vnd.openxmlformats-officedocument.wordprocessingml.document" : "application/pdf", buffer };
+}
 
 // ---------------------------------------------------------------- the story
 let clientId = "", projectId = "", invoiceId = "", paymentId = "", inviteFm = "", inviteAcc = "";
@@ -232,10 +239,59 @@ step("finance manager: project with milestones (₹1,00,000) and a 30% agent →
   await pg.getByLabel("Remove milestone").nth(2).click();
   await pct.nth(2).fill("40");
   await pg.getByText("✓ matches contract").waitFor();
+  // quotation + agreement attached while creating the project
+  await pg.locator("input[name=quotationFile]").setInputFiles(sampleFile("Quotation - Danish Traders.pdf"));
+  await pg.locator("input[name=agreementFile]").setInputFiles(sampleFile("Agreement - Danish Traders.docx"));
   await pg.getByRole("button", { name: "Create draft project" }).click();
   await pg.waitForURL(/projects\/c/);
   projectId = idFromUrl(pg);
+  const docs = pg.getByRole("region", { name: "Documents" });
+  await docs.getByText("Quotation - Danish Traders.pdf").waitFor();
+  await docs.getByText("Agreement - Danish Traders.docx").waitFor();
   await pg.getByText(/Waiting for the founder/).first().waitFor();
+});
+
+step("project documents: add an NDA, open and download files, accountant can only view, remove one", async () => {
+  const pg = people.fm.page;
+  await pg.goto(`/projects/${projectId}`);
+  const docs = pg.getByRole("region", { name: "Documents" });
+  await docs.getByLabel("What is it?").selectOption("NDA");
+  await docs.getByLabel("Files").setInputFiles([sampleFile("NDA - Danish Traders.pdf"), sampleFile("Scope call notes.pdf")]);
+  await docs.getByRole("button", { name: "Upload 2 files" }).click();
+  await pg.locator("[aria-live=polite] > div", { hasText: "2 files uploaded" }).waitFor();
+  await docs.getByText("NDA - Danish Traders.pdf").waitFor();
+  // a renamed program is refused
+  await docs.getByLabel("Files").setInputFiles({ name: "contract.pdf", mimeType: "application/pdf", buffer: Buffer.from("MZ this is not a pdf") });
+  await docs.getByRole("button", { name: "Upload" }).click();
+  await pg.locator("[aria-live=polite] > div", { hasText: "only PDF, Word, Excel" }).waitFor();
+  // PDFs open in the browser, Word downloads
+  const q = await docs.getByRole("link", { name: "Quotation - Danish Traders.pdf", exact: true }).getAttribute("href");
+  const r = await people.fm.ctx.request.get(q!);
+  expect(r.ok() && r.headers()["content-disposition"]?.startsWith("inline") && (await r.body()).subarray(0, 4).toString() === "%PDF", "quotation didn't open");
+  const dl = pg.waitForEvent("download");
+  await docs.getByLabel("Download Agreement - Danish Traders.docx").click();
+  expect((await dl).suggestedFilename() === "Agreement - Danish Traders.docx", "agreement didn't download with its name");
+  // accountant: sees the files, can open them, but no upload or remove
+  const acc = people.acc.page;
+  await acc.goto(`/projects/${projectId}`);
+  const accDocs = acc.getByRole("region", { name: "Documents" });
+  await accDocs.getByText("NDA - Danish Traders.pdf").waitFor();
+  expect((await accDocs.getByLabel("Files").count()) === 0 && (await accDocs.getByRole("button", { name: "Remove" }).count()) === 0, "accountant can change documents");
+  expect((await people.acc.ctx.request.get(q!)).ok(), "accountant can't open the quotation");
+  // remove the call notes
+  const row = docs.locator("li", { hasText: "Scope call notes.pdf" });
+  await row.getByRole("button", { name: "Remove" }).click();
+  await row.getByRole("button", { name: "Remove" }).click(); // confirm
+  await pg.locator("[aria-live=polite] > div", { hasText: "removed" }).waitFor();
+  await pg.reload();
+  expect((await docs.getByText("Scope call notes.pdf").count()) === 0, "removed file still listed");
+  expect(/4 files/.test(await docs.innerText()) === false && /3 files/.test(await docs.innerText()), "file count wrong");
+  await docs.screenshot({ path: path.join(OUT, "project-documents.png") }); // for a visual check
+  // a signed-out visitor can't open it
+  const anon = await browser.newContext({ baseURL: BASE });
+  const anonR = await anon.request.get(q!, { maxRedirects: 0 });
+  expect(anonR.status() !== 200 && (await anonR.body()).subarray(0, 4).toString() !== "%PDF", "document opened without signing in");
+  await anon.close();
 });
 
 step("founder: approve & activate the project", async () => {

@@ -52,10 +52,10 @@ export function SelectField({
   );
 }
 
-export function Submit({ children, variant = "primary", className }: { children: React.ReactNode; variant?: keyof typeof buttonClass; className?: string }) {
+export function Submit({ children, variant = "primary", className, disabled }: { children: React.ReactNode; variant?: keyof typeof buttonClass; className?: string; disabled?: boolean }) {
   const { pending } = useFormStatus();
   return (
-    <button type="submit" disabled={pending} className={cn(buttonClass[variant], className)}>
+    <button type="submit" disabled={pending || disabled} className={cn(buttonClass[variant], "disabled:opacity-50", className)}>
       {pending ? "Saving…" : children}
     </button>
   );

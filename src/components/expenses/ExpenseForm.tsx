@@ -126,7 +126,7 @@ export function ExpenseForm(props: {
         <label className="block">
           <span className="text-sm font-medium">Attach bill / receipt</span>
           <input type="file" name="attachment" accept="application/pdf,image/png,image/jpeg,image/webp" className="mt-1 block w-full text-sm file:mr-3 file:rounded-md file:border file:border-line file:bg-surface file:px-3 file:py-1.5" />
-          <span className="mt-1 block text-xs text-ink-muted">PDF, JPG, PNG or WebP, up to 10 MB. Stored privately.</span>
+          <span className="mt-1 block text-xs text-ink-muted">PDF, JPG, PNG or WebP, up to 15 MB. Stored privately.</span>
         </label>
       </div>
 

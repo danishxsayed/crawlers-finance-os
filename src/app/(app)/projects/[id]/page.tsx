@@ -14,6 +14,8 @@ import { CommissionCard, type CommissionView } from "@/components/projects/Commi
 import { NO_COMMISSION } from "@/components/projects/CommissionFields";
 import { prisma } from "@/lib/db/prisma";
 import { agentOptions, commissionFormValues, commissionStatus, RULE_LABEL } from "@/modules/commissions/commission.service";
+import { listDocuments } from "@/modules/documents/document.service";
+import { ProjectDocuments } from "@/components/projects/ProjectDocuments";
 
 export const dynamic = "force-dynamic";
 
@@ -60,6 +62,9 @@ export default async function ProjectPage({ params }: { params: Promise<{ id: st
     ? validateMilestonePlan(p.milestones.map((m) => ({ ...m, amount: m.amount.toString() })), s.revisedContractValue)
     : null;
   const pendingVariations = p.variations.filter((v) => v.status === "PENDING_APPROVAL");
+  const docs = (await listDocuments(actor, "Project", p.id)).map((d) => ({
+    id: d.id, fileName: d.fileName, category: d.category, sizeBytes: d.sizeBytes, mimeType: d.mimeType, uploadedByName: d.uploadedByName, uploadedOn: formatDate(d.createdAt),
+  }));
 
   return (
     <div className="space-y-6">
@@ -307,6 +312,7 @@ export default async function ProjectPage({ params }: { params: Promise<{ id: st
         </div>
 
         <div className="space-y-6">
+          <ProjectDocuments projectId={p.id} docs={docs} canManage={canManage && !p.archivedAt} />
           {canManage && (cs || (p.status !== "CANCELLED" && p.status !== "COMPLETED")) && (
             <CommissionCard
               projectId={p.id} view={commissionView} initial={cInitial ?? NO_COMMISSION} agents={agents} accounts={accounts}

@@ -54,7 +54,8 @@ export type AuditAction =
   | "commission.update"
   | "commission.remove"
   | "approval.selfApproved"
-  | "document.upload";
+  | "document.upload"
+  | "document.remove";
 
 export interface AuditInput {
   companyId: string;
