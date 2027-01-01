@@ -17,7 +17,7 @@ export type LineRow = { description: string; sacCode: string; quantity: string; 
 export interface InvoiceFormData {
   company: { stateCode: string; gstRegistered: boolean; defaultSac: string; defaultGstRate: string; paymentTermsDays: number };
   clients: { id: string; clientName: string; stateCode: string | null; country: string; gstTreatment: GstTreatment }[];
-  projects: { id: string; clientId: string; projectName: string; milestones: { id: string; milestoneName: string; amount: string; billed: boolean; isBillingOnly: boolean }[] }[];
+  projects: { id: string; clientId: string; projectName: string; milestones: { id: string; milestoneName: string; amount: string; billed: boolean; isBillingOnly: boolean; remaining?: string }[] }[];
   issuedInvoices: { id: string; clientId: string; invoiceNumber: string }[];
 }
 
@@ -76,7 +76,9 @@ export function InvoiceForm({ data, initial, initialLines }: { data: InvoiceForm
   const addMilestone = (id: string) => {
     const m = project?.milestones.find((x) => x.id === id);
     if (!m) return;
-    const row: LineRow = { ...blank(), description: `${project!.projectName} — ${m.milestoneName}`, unitPrice: m.amount, milestoneId: m.id };
+    const left = m.remaining ?? m.amount;
+    const part = Number(left) < Number(m.amount) - 0.005;
+    const row: LineRow = { ...blank(), description: `${project!.projectName} — ${m.milestoneName}${part ? " (balance)" : ""}`, unitPrice: left, milestoneId: m.id };
     setLines((ls) => (ls.length === 1 && !ls[0].description && !ls[0].unitPrice ? [row] : [...ls, row]));
     if (m.isBillingOnly && docType === "TAX_INVOICE") setDocType("ADVANCE_INVOICE");
   };
@@ -129,7 +131,7 @@ export function InvoiceForm({ data, initial, initialLines }: { data: InvoiceForm
             <span className="text-ink-muted">Bill a milestone:</span>
             {project.milestones.filter((m) => !m.billed && !usedMilestones.has(m.id)).map((m) => (
               <button key={m.id} type="button" onClick={() => addMilestone(m.id)} className={buttonClass.small}>
-                + {m.milestoneName} ({formatMoney(m.amount)})
+                + {m.milestoneName} ({m.remaining && Number(m.remaining) < Number(m.amount) - 0.005 ? `${formatMoney(m.remaining)} left of ${formatMoney(m.amount)}` : formatMoney(m.amount)})
               </button>
             ))}
           </div>
@@ -154,7 +156,15 @@ export function InvoiceForm({ data, initial, initialLines }: { data: InvoiceForm
                 </select>
                 <span className="self-center text-right text-sm tabular-nums">{lineTotal ? formatMoney(lineTotal) : "—"}</span>
                 <button type="button" aria-label="Remove line" onClick={() => setLines((ls) => (ls.length > 1 ? ls.filter((_, j) => j !== i) : [blank()]))} className="text-ink-muted hover:text-negative">✕</button>
-                {l.milestoneId && <span className="col-span-2 -mt-1 text-[11px] text-brand-ink lg:col-span-8">Bills milestone</span>}
+                {l.milestoneId && (() => {
+                  const m = project?.milestones.find((x) => x.id === l.milestoneId);
+                  const left = m ? Number(m.remaining ?? m.amount) : 0;
+                  return (
+                    <span className="col-span-2 -mt-1 text-[11px] text-brand-ink lg:col-span-8">
+                      Bills milestone{m ? ` · up to ${formatMoney(left)} before GST — bill less if the client pays in parts` : ""}
+                    </span>
+                  );
+                })()}
               </div>
             );
           })}

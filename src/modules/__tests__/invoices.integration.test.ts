@@ -103,7 +103,7 @@ describe.skipIf(!url)("invoices & payments", () => {
   it("a milestone can be billed only once; advance invoice has its own series", async () => {
     const adv = await issue({ documentType: "ADVANCE_INVOICE", projectId, lines: [line({ description: "Advance", unitPrice: "200000", milestoneId: ms[0].id })] });
     expect(adv.invoiceNumber).toBe("CT/ADV/2026-27/0001");
-    await expect(saveDraftInvoice(acc, draft({ projectId, lines: [line({ milestoneId: ms[0].id })] }), undefined, db)).rejects.toThrow(/already billed/);
+    await expect(saveDraftInvoice(acc, draft({ projectId, lines: [line({ milestoneId: ms[0].id })] }), undefined, db)).rejects.toThrow(/already fully billed/);
     // proforma may reference it (it's only a quote)
     const pf = await issue({ documentType: "PROFORMA_INVOICE", projectId, lines: [line({ milestoneId: ms[1].id, unitPrice: "150000" })] });
     expect([pf.invoiceNumber, pf.taxAmount.toString(), pf.balanceDue.toString()]).toEqual(["CT/PI/2026-27/0001", "0", "0"]);

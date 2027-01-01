@@ -87,6 +87,16 @@ describe("Invoice form", () => {
     expect(JSON.parse(hidden("linesJson"))).toHaveLength(1); // replaced the empty line
     expect(screen.queryByText(/\+ Advance/)).toBeNull();
   });
+  it("a part-billed milestone offers only what's left, and fills that in", async () => {
+    const part = { ...data, projects: [{ ...data.projects[0], milestones: [{ id: "m3", milestoneName: "Design approval", amount: "137500", billed: false, isBillingOnly: false, remaining: "82500.00" }] }] };
+    render(<InvoiceForm data={part} />);
+    await pickClient("ka");
+    await userEvent.selectOptions(screen.getByLabelText(/^Project/), "p1");
+    await userEvent.click(screen.getByText(/\+ Design approval \(₹82,500\.00 left of ₹1,37,500\.00\)/));
+    expect((screen.getByLabelText("Description") as HTMLInputElement).value).toBe("App — Design approval (balance)");
+    expect((screen.getByLabelText("Rate") as HTMLInputElement).value).toBe("82,500.00");
+    expect(text()).toMatch(/up to ₹82,500\.00 before GST/);
+  });
   it("lines can be added and removed; debit notes pick the invoice they add to", async () => {
     render(<InvoiceForm data={data} />);
     await pickClient("ka");

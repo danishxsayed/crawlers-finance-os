@@ -414,7 +414,8 @@ export async function getProject(ctx: Ctx, id: string, db: PrismaClient = prisma
         include: {
           invoiceItems: {
             where: { invoice: { status: { not: "CANCELLED" }, documentType: { in: ["TAX_INVOICE", "ADVANCE_INVOICE", "FINAL_INVOICE", "DEBIT_NOTE"] } } },
-            select: { invoice: { select: { id: true, invoiceNumber: true, status: true } } },
+            select: { taxableAmount: true, invoice: { select: { id: true, invoiceNumber: true, status: true, documentType: true, totalAmount: true, amountPaid: true, amountCredited: true, invoiceDate: true } } },
+            orderBy: { invoice: { invoiceDate: "asc" } },
           },
         },
       },

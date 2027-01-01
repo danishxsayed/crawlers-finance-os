@@ -21,7 +21,7 @@ export default async function NewInvoicePage({ searchParams }: { searchParams: P
       initial.projectId = p.id;
       const m = p.milestones.find((x) => x.id === sp.milestoneId && !x.billed);
       if (m) {
-        lines = [{ description: `${p.projectName} — ${m.milestoneName}`, sacCode: data.company.defaultSac, quantity: "1", unitPrice: m.amount, discountAmount: "", gstRate: data.company.defaultGstRate, milestoneId: m.id }];
+        lines = [{ description: `${p.projectName} — ${m.milestoneName}${Number(m.remaining) < Number(m.amount) - 0.005 ? " (balance)" : ""}`, sacCode: data.company.defaultSac, quantity: "1", unitPrice: m.remaining ?? m.amount, discountAmount: "", gstRate: data.company.defaultGstRate, milestoneId: m.id }];
         if (m.isBillingOnly) initial.documentType = "ADVANCE_INVOICE";
       }
     }

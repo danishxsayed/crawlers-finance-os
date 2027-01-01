@@ -515,6 +515,44 @@ step("sign out ends the session; sign back in with password + code", async () =>
   await signIn(p);
 });
 
+step("milestone billed in parts: ₹20,000 of the ₹39,000 design milestone shows part paid and offers the rest", async () => {
+  const pg = people.fm.page;
+  await pg.goto(`/projects/${projectId}`);
+  await pg.getByRole("link", { name: "Create invoice" }).first().click(); // Design is the first unbilled milestone
+  await pg.waitForURL(/invoices\/new/);
+  expect(/^39,000(\.00)?$/.test(await pg.getByLabel("Rate").first().inputValue()), "milestone amount not filled in");
+  await pg.getByLabel("Rate").first().fill("20000"); // the client pays this milestone in parts
+  await pg.getByRole("button", { name: "Save & send for approval" }).click();
+  await pg.waitForURL(/invoices\/c/);
+  const partId = idFromUrl(pg);
+  const fp = people.founder.page;
+  await fp.goto("/approvals");
+  await fp.getByRole("button", { name: "Approve & issue" }).first().click();
+  const issue = fp.getByRole("button", { name: "Issue", exact: true });
+  await issue.click();
+  await fp.locator("[aria-live=polite] > div", { hasText: "Issued as" }).waitFor();
+  await pg.goto(`/invoices/${partId}`);
+  await pg.getByRole("link", { name: "Record payment" }).click();
+  await pg.waitForURL(/payments\/new/);
+  expect((await pg.locator("input[name=amountReceived]").inputValue()) === "23,600.00", "payment not filled from the ₹20,000 + GST invoice");
+  await pg.locator("input[name=transactionRef]").fill("UTR-PART-1");
+  await pg.getByRole("button", { name: /Record payment|Save payment/ }).click();
+  await pg.waitForURL(/payments\/c/);
+  await pg.goto(`/projects/${projectId}`);
+  const row = pg.locator("tr", { hasText: "Design" });
+  const rowText = await row.innerText();
+  expect(/Part paid/.test(rowText) && !/\bPaid\b(?! ₹)/.test(rowText.replace("Part paid", "")), `design row should be part paid: ${rowText}`);
+  expect(/Paid ₹20,000\.00 of ₹39,000\.00/.test(rowText) && /₹19,000\.00 not billed yet/.test(rowText), `amounts wrong: ${rowText}`);
+  await row.screenshot({ path: path.join(OUT, "milestone-part-paid.png") });
+  // bill the rest: the form offers only ₹19,000
+  await row.getByRole("link", { name: "Bill the remaining ₹19,000.00" }).click();
+  await pg.waitForURL(/invoices\/new/);
+  expect((await pg.getByLabel("Rate").first().inputValue()) === "19,000.00", "remaining amount not filled in");
+  await pg.getByLabel("Rate").first().fill("25000"); // more than is left → refused
+  await pg.getByRole("button", { name: "Save draft" }).click();
+  await pg.getByText(/only ₹19,000\.00 left to bill/).waitFor();
+});
+
 // ---------------------------------------------------------------- harness
 async function waitForServer() {
   for (let i = 0; i < 60; i++) {

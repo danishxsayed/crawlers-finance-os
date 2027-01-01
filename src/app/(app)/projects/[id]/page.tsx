@@ -15,6 +15,7 @@ import { NO_COMMISSION } from "@/components/projects/CommissionFields";
 import { prisma } from "@/lib/db/prisma";
 import { agentOptions, commissionFormValues, commissionStatus, RULE_LABEL } from "@/modules/commissions/commission.service";
 import { listDocuments } from "@/modules/documents/document.service";
+import { BILLING_LABEL, milestoneBilling } from "@/lib/financial/milestone-billing";
 import { ProjectDocuments } from "@/components/projects/ProjectDocuments";
 
 export const dynamic = "force-dynamic";
@@ -62,6 +63,8 @@ export default async function ProjectPage({ params }: { params: Promise<{ id: st
     ? validateMilestonePlan(p.milestones.map((m) => ({ ...m, amount: m.amount.toString() })), s.revisedContractValue)
     : null;
   const pendingVariations = p.variations.filter((v) => v.status === "PENDING_APPROVAL");
+  // Billed / paid / left per milestone (a milestone can be billed over several invoices)
+  const billing = new Map(p.milestones.map((m) => [m.id, milestoneBilling(m.amount.toString(), m.invoiceItems)]));
   const docs = (await listDocuments(actor, "Project", p.id)).map((d) => ({
     id: d.id, fileName: d.fileName, category: d.category, sizeBytes: d.sizeBytes, mimeType: d.mimeType, uploadedByName: d.uploadedByName, uploadedOn: formatDate(d.createdAt),
   }));
@@ -169,15 +172,33 @@ export default async function ProjectPage({ params }: { params: Promise<{ id: st
                         {m.isFinal && <span className="ml-2 rounded bg-brand/10 px-1.5 py-0.5 text-[11px] text-brand-ink">Final</span>}
                         {m.confirmedAt && <p className="text-xs text-ink-muted">Confirmed by {userName(m.confirmedById)} on {formatDate(m.confirmedAt)}</p>}
                         {!m.confirmedAt && m.completedAt && <p className="text-xs text-ink-muted">Completed by {userName(m.completedById)} on {formatDate(m.completedAt)}</p>}
-                        {m.invoiceItems[0] ? (
-                          <p className="text-xs">
-                            Billed on <Link href={`/invoices/${m.invoiceItems[0].invoice.id}`} className="text-brand-ink underline">{m.invoiceItems[0].invoice.invoiceNumber ?? "draft invoice"}</Link>
-                          </p>
-                        ) : (
-                          p.status !== "DRAFT" && p.status !== "CANCELLED" && canInvoice && (
-                            <p className="text-xs"><Link href={`/invoices/new?projectId=${p.id}&milestoneId=${m.id}`} className="text-brand-ink underline">Create invoice</Link></p>
-                          )
-                        )}
+                        {(() => {
+                          const b = billing.get(m.id)!;
+                          const canBill = p.status !== "DRAFT" && p.status !== "CANCELLED" && canInvoice && !b.fullyBilled;
+                          return (
+                            <>
+                              {b.invoices.length > 0 && (
+                                <p className="text-xs">
+                                  Billed on{" "}
+                                  {b.invoices.map((i, k) => (
+                                    <span key={i.invoiceId}>
+                                      {k > 0 && ", "}
+                                      <Link href={`/invoices/${i.invoiceId}`} className="text-brand-ink underline">{i.invoiceNumber ?? "draft invoice"}</Link>
+                                      {b.invoices.length > 1 && <span className="text-ink-muted"> ({formatMoney(i.billed)})</span>}
+                                    </span>
+                                  ))}
+                                </p>
+                              )}
+                              {canBill && (
+                                <p className="text-xs">
+                                  <Link href={`/invoices/new?projectId=${p.id}&milestoneId=${m.id}`} className="text-brand-ink underline">
+                                    {b.invoices.length ? `Bill the remaining ${formatMoney(b.toBill)}` : "Create invoice"}
+                                  </Link>
+                                </p>
+                              )}
+                            </>
+                          );
+                        })()}
                       </td>
                       <td className={td}>{formatDate(m.dueDate)}</td>
                       <td className={tdRight}>
@@ -193,17 +214,27 @@ export default async function ProjectPage({ params }: { params: Promise<{ id: st
                           />
                           {/* Payment: has it been billed / paid? */}
                           {(() => {
-                            const inv = m.invoiceItems[0]?.invoice;
-                            if (!inv) return <span className="text-xs text-ink-muted">Not billed</span>;
-                            if (inv.status === "DRAFT" || inv.status === "PENDING_APPROVAL") return <span className="text-xs text-ink-muted">Invoice not issued yet</span>;
-                            const label = inv.status === "PAID" ? "Paid" : inv.status === "PARTIALLY_PAID" ? "Part paid" : inv.status === "OVERDUE" ? "Overdue" : inv.status === "CANCELLED" ? "Invoice cancelled" : "Billed, unpaid";
-                            return <StatusBadge status={inv.status} label={label} />;
+                            const b = billing.get(m.id)!;
+                            if (b.state === "NOT_BILLED" || b.state === "NOT_ISSUED") return <span className="text-xs text-ink-muted">{BILLING_LABEL[b.state]}</span>;
+                            const badge = { PAID: "PAID", PART_PAID: "PARTIALLY_PAID", OVERDUE: "OVERDUE", PART_BILLED: "ISSUED", BILLED_UNPAID: "ISSUED" }[b.state];
+                            return (
+                              <>
+                                <StatusBadge status={badge} label={BILLING_LABEL[b.state]} />
+                                {b.state !== "PAID" && (
+                                  <span className="text-[11px] leading-snug text-ink-muted">
+                                    Paid {formatMoney(b.paid)} of {formatMoney(b.amount)}
+                                    {b.dueOnInvoices.gt(0.01) && <><br />{formatMoney(b.dueOnInvoices)} due on invoice</>}
+                                    {b.toBill.gt(0.01) && <><br />{formatMoney(b.toBill)} not billed yet</>}
+                                  </span>
+                                )}
+                              </>
+                            );
                           })()}
                         </div>
                       </td>
                       <td className={td}>
                         {running && m.isBillingOnly && m.status === "PENDING" && (
-                          nonRefundable && m.invoiceItems[0]?.invoice.status === "PAID" && canConfirm ? (
+                          nonRefundable && billing.get(m.id)!.fullyPaid && canConfirm ? (
                             <CommandForm command="earnAdvance" projectId={p.id}>
                               <Submit variant="small">Earn advance now</Submit>
                             </CommandForm>

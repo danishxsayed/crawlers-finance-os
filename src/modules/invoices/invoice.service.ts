@@ -141,8 +141,11 @@ async function loadContext(tx: Prisma.TransactionClient, ctx: Ctx, d: z.output<t
   return { company, client, taxType };
 }
 
-/** A milestone can be billed on one live invoice only (proformas don't count). */
-async function assertMilestonesFree(tx: Prisma.TransactionClient, ctx: Ctx, d: z.output<typeof invoiceSchema>, invoiceId?: string) {
+/**
+ * A milestone may be billed over several invoices (₹55,000 now, the rest later),
+ * but never for more than its amount in total. Proformas are quotes and don't count.
+ */
+async function assertMilestonesFree(tx: Prisma.TransactionClient, ctx: Ctx, d: z.output<typeof invoiceSchema>, taxType: TaxType, invoiceId?: string) {
   const ids = d.lines.map((l) => l.milestoneId).filter((x): x is string => !!x);
   if (ids.length === 0) return;
   if (new Set(ids).size !== ids.length) throw new ValidationError({ lines: "The same milestone appears twice" });
@@ -150,15 +153,33 @@ async function assertMilestonesFree(tx: Prisma.TransactionClient, ctx: Ctx, d: z
   const ms = await tx.projectMilestone.findMany({ where: { id: { in: ids }, projectId: d.projectId, companyId: ctx.companyId } });
   if (ms.length !== ids.length) throw new ValidationError({ lines: "A milestone does not belong to this project" });
   if (d.documentType === "PROFORMA_INVOICE") return;
-  const taken = await tx.invoiceItem.findFirst({
+  const calc = calculateInvoice(d.lines, taxType);
+  const others = await tx.invoiceItem.findMany({
     where: {
       milestoneId: { in: ids },
       invoice: { status: { not: "CANCELLED" }, documentType: { in: RECEIVABLE_TYPES }, ...(invoiceId ? { id: { not: invoiceId } } : {}) },
     },
-    include: { invoice: true, milestone: true },
+    include: { invoice: { select: { invoiceNumber: true, totalAmount: true, amountCredited: true } } },
   });
-  if (taken) {
-    throw new ValidationError({ lines: `"${taken.milestone?.milestoneName}" is already billed on ${taken.invoice.invoiceNumber ?? "another draft invoice"}` });
+  for (const [i, line] of d.lines.entries()) {
+    if (!line.milestoneId) continue;
+    const m = ms.find((x) => x.id === line.milestoneId)!;
+    const prior = others.filter((o) => o.milestoneId === m.id);
+    // already billed = line taxable, less any credit note share on that invoice
+    const already = sum(prior.map((o) => {
+      const total = D(o.invoice.totalAmount.toString());
+      const credited = total.gt(0) ? D(o.taxableAmount.toString()).mul(o.invoice.amountCredited.toString()).div(total) : D(0);
+      return round2(D(o.taxableAmount.toString()).minus(credited));
+    }));
+    const left = D(m.amount.toString()).minus(already);
+    if (calc.lines[i].taxableAmount.gt(left.plus(0.01))) {
+      const on = prior.map((o) => o.invoice.invoiceNumber ?? "a draft").join(", ");
+      throw new ValidationError({
+        lines: left.lte(0)
+          ? `"${m.milestoneName}" is already fully billed (${on})`
+          : `"${m.milestoneName}": only ${formatMoney(left)} left to bill (${formatMoney(already)} already on ${on}). Amounts are before GST.`,
+      });
+    }
   }
 }
 
@@ -193,7 +214,7 @@ export async function saveDraftInvoice(ctx: Ctx, input: Record<string, unknown>,
       if (existing.status !== "DRAFT") throw new InvoiceRuleError("Only drafts can be edited. Issued invoices are corrected with a credit or debit note.");
     }
     const { client, taxType } = await loadContext(tx, ctx, d);
-    await assertMilestonesFree(tx, ctx, d, invoiceId);
+    await assertMilestonesFree(tx, ctx, d, taxType, invoiceId);
     const { items, totals } = itemsData(ctx, d, taxType);
     const header = {
       clientId: d.clientId, projectId: d.projectId, documentType: d.documentType, originalInvoiceId: d.originalInvoiceId,

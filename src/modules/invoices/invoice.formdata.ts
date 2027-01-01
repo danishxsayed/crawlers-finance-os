@@ -1,3 +1,4 @@
+import { milestoneBilling } from "@/lib/financial/milestone-billing";
 import { prisma } from "@/lib/db/prisma";
 import type { InvoiceFormData } from "@/components/invoices/InvoiceForm";
 import { RECEIVABLE_TYPES } from "./invoice.service";
@@ -15,7 +16,7 @@ export async function invoiceFormData(companyId: string, editingInvoiceId?: stri
     }),
     prisma.invoiceItem.findMany({
       where: { companyId, milestoneId: { not: null }, invoice: { status: { not: "CANCELLED" }, documentType: { in: RECEIVABLE_TYPES }, ...(editingInvoiceId ? { id: { not: editingInvoiceId } } : {}) } },
-      select: { milestoneId: true },
+      select: { milestoneId: true, taxableAmount: true, invoice: { select: { id: true, invoiceNumber: true, status: true, documentType: true, totalAmount: true, amountPaid: true, amountCredited: true } } },
     }),
     prisma.invoice.findMany({
       where: { companyId, invoiceNumber: { not: null }, documentType: { in: ["TAX_INVOICE", "ADVANCE_INVOICE", "FINAL_INVOICE"] }, status: { not: "CANCELLED" } },
@@ -24,7 +25,7 @@ export async function invoiceFormData(companyId: string, editingInvoiceId?: stri
       take: 300,
     }),
   ]);
-  const billedSet = new Set(billed.map((b) => b.milestoneId));
+  const linesFor = (id: string) => billed.filter((b) => b.milestoneId === id);
   return {
     company: {
       stateCode: company.stateCode,
@@ -36,7 +37,11 @@ export async function invoiceFormData(companyId: string, editingInvoiceId?: stri
     clients,
     projects: projects.map((p) => ({
       ...p,
-      milestones: p.milestones.map((m) => ({ id: m.id, milestoneName: m.milestoneName, amount: m.amount.toString(), isBillingOnly: m.isBillingOnly, billed: billedSet.has(m.id) })),
+      milestones: p.milestones.map((m) => {
+        const b = milestoneBilling(m.amount.toString(), linesFor(m.id));
+        // billed = nothing left to bill; remaining = what a new invoice can still bill (before GST)
+        return { id: m.id, milestoneName: m.milestoneName, amount: m.amount.toString(), isBillingOnly: m.isBillingOnly, billed: b.fullyBilled, remaining: b.toBill.toFixed(2) };
+      }),
     })),
     issuedInvoices: issued.map((i) => ({ ...i, invoiceNumber: i.invoiceNumber! })),
   };

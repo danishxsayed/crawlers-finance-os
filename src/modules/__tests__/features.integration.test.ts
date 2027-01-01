@@ -153,10 +153,10 @@ describe.skipIf(!TEST_URL)("features", () => {
       await expect(setAccountArchived(t.founder, t.bank.id, true, db)).rejects.toThrow(/balance/);
     });
     it("transfers move money without changing the total; reversals undo an entry", async () => {
-      const before = await accountBalances(t.company.id, d("2026-12-31"), db);
+      const before = await accountBalances(t.company.id, d("2030-12-31"), db);
       const total = (rows: typeof before) => rows.reduce((a, r) => a + n(r.balance), 0);
       await transferBetweenAccounts(t.fm, { fromAccountId: t.bank.id, toAccountId: t.cash.id, transactionDate: "2026-12-10", amount: "3000" }, db);
-      const after = await accountBalances(t.company.id, d("2026-12-31"), db);
+      const after = await accountBalances(t.company.id, d("2030-12-31"), db);
       expect(total(after)).toBe(total(before));
       expect(n(after.find((a) => a.id === t.cash.id)!.balance) - n(before.find((a) => a.id === t.cash.id)!.balance)).toBe(3000);
 
@@ -165,7 +165,7 @@ describe.skipIf(!TEST_URL)("features", () => {
       await expect(reverseTransaction(t.founder, charge.id, "", db)).rejects.toThrow();
       await reverseTransaction(t.founder, charge.id, "Bank refunded it", db);
       await expect(reverseTransaction(t.founder, charge.id, "again", db)).rejects.toThrow(/Already reversed/);
-      expect(total(await accountBalances(t.company.id, d("2026-12-31"), db))).toBe(total(after));
+      expect(total(await accountBalances(t.company.id, d("2030-12-31"), db))).toBe(total(after));
     });
     it("founder withdrawals are hidden from accountants; refunds need a client", async () => {
       await expect(recordTransaction(t.acc, { transactionType: "FOUNDER_WITHDRAWAL", financialAccountId: t.bank.id, transactionDate: "2026-12-12", amount: "1000", description: "Drawings" }, db)).rejects.toThrow(/founder withdrawals/);

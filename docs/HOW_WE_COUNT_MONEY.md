@@ -78,3 +78,15 @@ When a month is over and everything in it is approved, the founder **closes** it
 
 ---
 *Confirm these rules with our CA so the system matches our audited books.*
+
+
+## Milestones billed in parts
+
+A milestone can be billed over several invoices (for example ₹55,000 now and the balance later), but never for more than its amount in total. All amounts are before GST.
+
+- **Billed** = what's on live invoices for that milestone, less any credit notes. Drafts count, so the same money can't be billed twice.
+- **Paid** = each invoice line's share of what the client has paid on that invoice.
+- The project page shows "Paid ₹X of ₹Y", any amount still due on issued invoices, and how much is not billed yet, with a "Bill the remaining" link.
+- **"Paid"** appears only when the whole milestone amount is billed and paid.
+- Revenue is unchanged: it's still earned when the work is confirmed, whatever was billed.
+- A **non-refundable advance** billed in parts is earned when the last part is paid.

@@ -14,6 +14,7 @@ import { round2 } from "@/lib/financial/money";
 import { writeAudit } from "@/modules/audit/audit";
 import { assertPeriodOpen } from "@/modules/periods/periods";
 import { BusinessError } from "@/lib/errors";
+import { milestoneBilling } from "@/lib/financial/milestone-billing";
 
 type Ctx = Actor & { companyId: string };
 type Tx = Prisma.TransactionClient;
@@ -24,15 +25,23 @@ export async function advancesAreNonRefundable(tx: Tx | PrismaClient, companyId:
   return s?.nonRefundableAdvance ?? true;
 }
 
-/** Paid, still-held advances — optionally limited to some invoices. */
+/**
+ * Still-held advances whose WHOLE amount is billed and paid — optionally only those
+ * touched by some invoices. An advance billed in parts (₹50,000 of ₹1,37,500) is
+ * earned once the last part is paid, not when the first one is.
+ */
 async function heldPaidAdvances(tx: Tx, companyId: string, invoiceIds?: string[]) {
-  return tx.projectMilestone.findMany({
+  const candidates = await tx.projectMilestone.findMany({
     where: {
       companyId, isBillingOnly: true, status: { in: ["PENDING", "COMPLETED"] }, project: { status: "ACTIVE" },
       invoiceItems: { some: { invoice: { status: "PAID", ...(invoiceIds ? { id: { in: invoiceIds } } : {}) } } },
     },
-    include: { project: { select: { currency: true } } },
+    include: {
+      project: { select: { currency: true } },
+      invoiceItems: { select: { taxableAmount: true, invoice: { select: { id: true, invoiceNumber: true, status: true, documentType: true, totalAmount: true, amountPaid: true, amountCredited: true } } } },
+    },
   });
+  return candidates.filter((m) => milestoneBilling(m.amount.toString(), m.invoiceItems).fullyPaid);
 }
 
 async function earn(tx: Tx, ctx: Ctx, m: Awaited<ReturnType<typeof heldPaidAdvances>>[number], earnedOn: Date) {
